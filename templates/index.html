@@ -28,6 +28,21 @@
   <div class="panel-head"><span class="step">02</span><div><h2>سلام {{ participant.display_name }}</h2><p>وضعیت شرکت در مسابقه</p></div></div>
   {% if participant.status == 'pending' %}
     <div class="status waiting">در انتظار تأیید مدیر</div><p>{{ settings.waiting_text }}</p>
+    {% if waiting_questions %}
+    <div class="waiting-fields" style="margin-top:22px;border-top:1px solid #ffffff20;padding-top:18px">
+      <h3>اطلاعات تکمیلی</h3><p class="privacy-note">کادرهای زیر را تکمیل کن؛ موارد ستاره‌دار اجباری هستند.</p>
+      <form method="post" action="{{ url_for('save_waiting_answers') }}" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        {% for field in waiting_questions if field.active %}
+        <label>{{ field.label }}{% if field.required %} <span style="color:#ff7373">*</span>{% else %} <span class="privacy-note">(اختیاری)</span>{% endif %}
+          {% if field.type == 'textarea' %}<textarea name="waiting_{{ field.id }}" maxlength="1000" {% if field.required %}required{% endif %}>{{ waiting_answers.get(field.label, '') }}</textarea>
+          {% else %}<input name="waiting_{{ field.id }}" maxlength="1000" value="{{ waiting_answers.get(field.label, '') }}" {% if field.required %}required{% endif %}>{% endif %}
+        </label>
+        {% endfor %}
+        <button class="btn primary" type="submit">ذخیره اطلاعات</button>
+      </form>
+    </div>
+    {% endif %}
   {% elif participant.status == 'rejected' %}
     <div class="status rejected">درخواست تأیید نشد</div>
   {% elif result %}
@@ -42,6 +57,23 @@
     <div id="spinResult" class="spin-result" aria-live="polite"></div>
     <form id="spinForm" method="post" action="{{ url_for('spin') }}" hidden><input type="hidden" name="csrf" value="{{ csrf_token() }}"></form>
   {% endif %}
+  <div class="chat-panel" style="margin-top:24px;border-top:1px solid #ffffff20;padding-top:18px">
+    <h3>پیام به مدیر</h3><p class="privacy-note">اگر سؤال یا مشکلی داری، از اینجا برای مدیر پیام بفرست.</p>
+    <div class="chat-history" style="display:grid;gap:10px;margin:14px 0;max-height:300px;overflow:auto">
+      {% for msg in user_messages %}
+      <div style="padding:11px 13px;border-radius:12px;background:{% if msg.sender == 'admin' %}#183c36{% else %}#202b3c{% endif %};justify-self:{% if msg.sender == 'admin' %}start{% else %}end{% endif %};max-width:90%">
+        <strong style="font-size:12px;color:var(--gold)">{% if msg.sender == 'admin' %}مدیر{% else %}شما{% endif %}</strong>
+        <div style="white-space:pre-wrap;overflow-wrap:anywhere">{{ msg.body }}</div>
+        <small class="privacy-note">{{ msg.created_at }}</small>
+      </div>
+      {% else %}<p class="privacy-note">هنوز پیامی ردوبدل نشده است.</p>{% endfor %}
+    </div>
+    <form method="post" action="{{ url_for('send_user_message') }}" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label>پیام جدید<textarea name="body" rows="3" maxlength="2000" placeholder="پیامت را برای مدیر بنویس..." required></textarea></label>
+      <button class="btn primary" type="submit">ارسال پیام</button>
+    </form>
+  </div>
 </section>
 {% endif %}
 
