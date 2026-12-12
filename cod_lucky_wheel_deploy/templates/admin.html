@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="admin-heading"><div><div class="eyebrow">CONTROL ROOM / ADMIN</div><h1>پنل مدیریت مسابقه</h1><p class="subtitle">کنترل جایزه‌ها، متن‌ها و شرکت‌کنندگان</p></div>
+<form method="post" action="{{ url_for('admin_logout') }}"><button class="btn ghost">خروج</button></form></div>
+<div class="stats">
+  <div class="stat"><span>کل ثبت‌نام‌ها</span><strong>{{ total_users }}</strong></div>
+  <div class="stat"><span>چرخش‌های ثبت‌شده</span><strong>{{ total_spins }}</strong></div>
+  <div class="stat"><span>چرخش اجباری پوچ باقی‌مانده</span><strong>{{ [10-total_spins, 0]|max }}</strong></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><span class="step">A</span><div><h2>مدیریت شرکت‌کنندگان</h2><p>درخواست‌ها را بررسی و تأیید یا رد کن.</p></div></div>
+  <div class="table-wrap"><table><thead><tr><th>نام</th><th>شماره پوشانده‌شده</th><th>وضعیت</th><th>نتیجه</th><th>عملیات</th></tr></thead><tbody>
+  {% for p in participants %}
+  <tr><td>{{ p.display_name }}</td><td>{{ p.phone_masked }}</td><td><span class="tag {{ p.status }}">{{ {'pending':'در انتظار','approved':'تأیید شده','rejected':'رد شده'}.get(p.status,p.status) }}</span></td><td>{{ p.prize_name or '—' }}</td><td class="actions">
+    {% if p.status == 'pending' %}<form method="post" action="{{ url_for('approve',pid=p.id) }}"><button class="mini approve">تأیید</button></form><form method="post" action="{{ url_for('reject',pid=p.id) }}"><button class="mini reject">رد</button></form>{% else %}—{% endif %}
+  </td></tr>
+  {% else %}<tr><td colspan="5" class="empty">هنوز کسی ثبت‌نام نکرده است.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><span class="step">B</span><div><h2>ویرایش جایزه‌های گردونه</h2><p>هر خط: نام جایزه | وزن احتمال. عدد بزرگ‌تر یعنی شانس بیشتر. وزن‌ها درصد نیستند.</p></div></div>
+  <form method="post" action="{{ url_for('save_prizes') }}" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>فهرست جایزه‌ها<textarea name="prizes_text" rows="7" dir="auto">{% for p in prizes %}{{ p.name }} | {{ p.weight }}
+{% endfor %}</textarea></label>
+    <button class="btn primary">ذخیره جایزه‌ها</button>
+  </form>
+  <p class="privacy-note">۱۰ چرخش اول همیشه پوچ هستند و تنظیم وزن‌ها از چرخش یازدهم به بعد اعمال می‌شود. وزن پوچ هم مانند سایر جایزه‌ها قابل تنظیم است.</p>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><span class="step">C</span><div><h2>ویرایش متن‌های سایت</h2><p>هر کادر عمومی را از این قسمت تغییر بده.</p></div></div>
+  <form method="post" action="{{ url_for('save_settings') }}" class="settings-grid">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {% for key,label in [
+      ('site_title','عنوان سایت'),('subtitle','زیرعنوان صفحه'),
+      ('name_label','عنوان کادر نام'),('phone_label','عنوان کادر شماره'),
+      ('name_placeholder','متن راهنمای کادر نام'),('phone_placeholder','متن راهنمای کادر شماره'),
+      ('register_button','متن دکمه ثبت‌نام'),('spin_button','متن دکمه چرخش'),
+      ('waiting_text','پیام در انتظار تأیید'),('approved_text','پیام پس از تأیید'),
+      ('win_text','پیام برنده'),('empty_text','پیام پوچ'),
+      ('rules_text','توضیحات قوانین'),('footer_text','متن پایین صفحه')
+    ] %}
+    <label>{{ label }}<textarea name="{{ key }}" rows="2">{{ settings[key] }}</textarea></label>
+    {% endfor %}
+    <button class="btn primary full">ذخیره تمام متن‌ها</button>
+  </form>
+</section>
+{% endblock %}

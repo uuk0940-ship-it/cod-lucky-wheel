@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel login-panel">
+  <div class="eyebrow">RESTRICTED ACCESS</div><h1>ورود مدیر</h1><p class="subtitle">این بخش فقط برای برگزارکننده مسابقه است.</p>
+  <form method="post" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>رمز عبور مدیر<input type="password" name="password" required autofocus></label>
+    <button class="btn primary">ورود به پنل مدیریت</button>
+  </form>
+</section>
+{% endblock %}
