@@ -62,6 +62,16 @@ def init_db():
         participant_columns = {row[1] for row in con.execute("PRAGMA table_info(participants)")}
         if "extra_answers" not in participant_columns:
             con.execute("ALTER TABLE participants ADD COLUMN extra_answers TEXT NOT NULL DEFAULT '{}' ")
+        if "waiting_answers" not in participant_columns:
+            con.execute("ALTER TABLE participants ADD COLUMN waiting_answers TEXT NOT NULL DEFAULT '{}' ")
+        con.execute("""CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            participant_id INTEGER NOT NULL,
+            sender TEXT NOT NULL CHECK(sender IN ('user','admin')),
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+            FOREIGN KEY(participant_id) REFERENCES participants(id) ON DELETE CASCADE
+        )""")
         con.execute("""CREATE TABLE IF NOT EXISTS spins (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             participant_id INTEGER NOT NULL UNIQUE,
@@ -80,6 +90,7 @@ def init_db():
         if count == 0:
             con.executemany("INSERT INTO settings(key,value) VALUES(?,?)", DEFAULT_SETTINGS.items())
         con.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('registration_questions','[]')")
+        con.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('waiting_questions','[]')")
         count = con.execute("SELECT COUNT(*) FROM prizes").fetchone()[0]
         if count == 0:
             con.executemany("INSERT INTO prizes(name,weight) VALUES(?,?)",
@@ -121,6 +132,24 @@ def get_registration_questions():
 def save_registration_questions(fields):
     with db() as con:
         con.execute("INSERT INTO settings(key,value) VALUES('registration_questions',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (json.dumps(fields, ensure_ascii=False),))
+
+def get_waiting_questions():
+    raw = get_settings().get("waiting_questions", "[]")
+    try:
+        fields = json.loads(raw)
+        if not isinstance(fields, list):
+            return []
+        return [{"id": str(x.get("id", i+1)), "label": str(x.get("label", "")).strip()[:100],
+                 "type": "textarea" if x.get("type") == "textarea" else "text",
+                 "required": bool(x.get("required", True)), "active": bool(x.get("active", True))}
+                for i, x in enumerate(fields[:10]) if isinstance(x, dict) and str(x.get("label", "")).strip()]
+    except (TypeError, ValueError):
+        return []
+
+def save_waiting_questions(fields):
+    with db() as con:
+        con.execute("INSERT INTO settings(key,value) VALUES('waiting_questions',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (json.dumps(fields, ensure_ascii=False),))
 
 # Initialize schema on import as well as local startup (Gunicorn imports app:app).
@@ -166,8 +195,18 @@ def index():
         with db() as con:
             result = con.execute("SELECT * FROM spins WHERE participant_id=?",
                                  (participant["id"],)).fetchone()
+    waiting_answers = {}
+    if participant:
+        try:
+            waiting_answers = json.loads(participant["waiting_answers"] or "{}")
+        except (TypeError, ValueError):
+            waiting_answers = {}
+    with db() as con:
+        user_messages = con.execute("SELECT * FROM messages WHERE participant_id=? ORDER BY id ASC", (participant["id"],)).fetchall() if participant else []
     return render_template("index.html", participant=participant, result=result,
-                           registration_questions=get_registration_questions())
+                           registration_questions=get_registration_questions(),
+                           waiting_questions=get_waiting_questions(), waiting_answers=waiting_answers,
+                           user_messages=user_messages)
 
 @app.post("/register")
 def register():
@@ -262,9 +301,17 @@ def admin():
             participant["answer_items"] = list(participant_answers.items()) if isinstance(participant_answers, dict) else []
         except (TypeError, ValueError):
             participant["answer_items"] = []
+        try:
+            waiting_answers = json.loads(participant["waiting_answers"] or "{}")
+            participant["waiting_answer_items"] = list(waiting_answers.items()) if isinstance(waiting_answers, dict) else []
+        except (TypeError, ValueError):
+            participant["waiting_answer_items"] = []
+        with db() as con:
+            participant["messages"] = con.execute("SELECT * FROM messages WHERE participant_id=? ORDER BY id ASC", (participant["id"],)).fetchall()
     return render_template("admin.html", participants=participants, prizes=prizes,
                            total_spins=total_spins, total_users=total_users,
-                           registration_questions=get_registration_questions())
+                           registration_questions=get_registration_questions(),
+                           waiting_questions=get_waiting_questions())
 
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
@@ -348,6 +395,102 @@ def delete_registration_question(field_id):
     fields = [field for field in get_registration_questions() if field["id"] != field_id]
     save_registration_questions(fields)
     flash("کادر حذف شد. پاسخ‌های ثبت‌نام‌های قبلی در سوابق باقی می‌مانند.", "success")
+    return redirect(url_for("admin"))
+
+@app.post("/waiting/answers")
+def save_waiting_answers():
+    if request.form.get("csrf") != session.get("_csrf"):
+        abort(400)
+    pid = session.get("participant_id")
+    if not pid:
+        return redirect(url_for("index"))
+    fields = [q for q in get_waiting_questions() if q["active"]]
+    answers = {}
+    for field in fields:
+        answer = request.form.get(f"waiting_{field['id']}", "").strip()[:1000]
+        if field["required"] and not answer:
+            flash(f"لطفاً کادر «{field['label']}» را تکمیل کن.", "error")
+            return redirect(url_for("index"))
+        if answer:
+            answers[field["label"]] = answer
+    with db() as con:
+        con.execute("UPDATE participants SET waiting_answers=? WHERE id=?", (json.dumps(answers, ensure_ascii=False), pid))
+    flash("پاسخ‌های صفحه انتظار ذخیره شد.", "success")
+    return redirect(url_for("index"))
+
+@app.post("/messages/send")
+def send_user_message():
+    if request.form.get("csrf") != session.get("_csrf"):
+        abort(400)
+    pid = session.get("participant_id")
+    body = request.form.get("body", "").strip()[:2000]
+    if not pid:
+        abort(403)
+    if not body:
+        flash("متن پیام را بنویس.", "error")
+    else:
+        with db() as con:
+            con.execute("INSERT INTO messages(participant_id,sender,body) VALUES(?, 'user', ?)", (pid, body))
+        flash("پیامت برای مدیر ارسال شد.", "success")
+    return redirect(url_for("index"))
+
+@app.post("/admin/messages/<int:pid>")
+@admin_required
+def send_admin_message(pid):
+    if request.form.get("csrf") != session.get("_csrf"):
+        abort(400)
+    body = request.form.get("body", "").strip()[:2000]
+    with db() as con:
+        exists = con.execute("SELECT id FROM participants WHERE id=?", (pid,)).fetchone()
+        if not exists:
+            abort(404)
+        if body:
+            con.execute("INSERT INTO messages(participant_id,sender,body) VALUES(?, 'admin', ?)", (pid, body))
+    flash("پیام برای شرکت‌کننده ارسال شد.", "success")
+    return redirect(url_for("admin"))
+
+@app.post("/admin/waiting-questions/add")
+@admin_required
+def add_waiting_question():
+    if request.form.get("csrf") != session.get("_csrf"):
+        abort(400)
+    label = request.form.get("label", "").strip()[:100]
+    fields = get_waiting_questions()
+    if not label:
+        flash("عنوان کادر را وارد کن.", "error")
+    elif len(fields) >= 10:
+        flash("حداکثر ۱۰ کادر برای صفحه انتظار می‌توانی بسازی.", "error")
+    else:
+        fields.append({"id": secrets.token_hex(5), "label": label,
+                       "type": "textarea" if request.form.get("field_type") == "textarea" else "text",
+                       "required": request.form.get("required") == "on", "active": True})
+        save_waiting_questions(fields)
+        flash("کادر صفحه انتظار اضافه شد.", "success")
+    return redirect(url_for("admin"))
+
+@app.post("/admin/waiting-questions/update/<field_id>")
+@admin_required
+def update_waiting_question(field_id):
+    if request.form.get("csrf") != session.get("_csrf"):
+        abort(400)
+    fields = get_waiting_questions()
+    for field in fields:
+        if field["id"] == field_id:
+            field["required"] = request.form.get("required") == "on"
+            field["active"] = request.form.get("active") == "on"
+            field["type"] = "textarea" if request.form.get("field_type") == "textarea" else "text"
+            break
+    save_waiting_questions(fields)
+    flash("تنظیمات کادر صفحه انتظار ذخیره شد.", "success")
+    return redirect(url_for("admin"))
+
+@app.post("/admin/waiting-questions/delete/<field_id>")
+@admin_required
+def delete_waiting_question(field_id):
+    if request.form.get("csrf") != session.get("_csrf"):
+        abort(400)
+    save_waiting_questions([f for f in get_waiting_questions() if f["id"] != field_id])
+    flash("کادر صفحه انتظار حذف شد؛ پاسخ‌های قبلی باقی می‌مانند.", "success")
     return redirect(url_for("admin"))
 
 @app.post("/admin/settings")
