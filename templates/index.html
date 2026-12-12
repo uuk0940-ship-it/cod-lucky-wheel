@@ -13,8 +13,11 @@
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <label>{{ settings.name_label }}<input name="display_name" maxlength="40" placeholder="{{ settings.name_placeholder }}" required></label>
     <label>{{ settings.phone_label }}<input name="phone" inputmode="tel" maxlength="20" placeholder="{{ settings.phone_placeholder }}" required></label>
-    {% for question in registration_questions %}
-    <label>{{ question }}<input name="extra_{{ loop.index0 }}" maxlength="300" placeholder="پاسخ خود را وارد کن" required></label>
+    {% for question in registration_questions if question.active %}
+    <label>{{ question.label }}{% if question.required %} <span style="color:#ff7373">*</span>{% else %} <span class="privacy-note">(اختیاری)</span>{% endif %}
+      {% if question.type == 'textarea' %}<textarea name="extra_{{ question.id }}" maxlength="1000" placeholder="پاسخ خود را وارد کن" {% if question.required %}required{% endif %}></textarea>
+      {% else %}<input name="extra_{{ question.id }}" maxlength="1000" placeholder="پاسخ خود را وارد کن" {% if question.required %}required{% endif %}>{% endif %}
+    </label>
     {% endfor %}
     <button class="btn primary" type="submit">{{ settings.register_button }} <span>↗</span></button>
   </form>
