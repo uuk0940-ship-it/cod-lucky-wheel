@@ -287,11 +287,13 @@ def spin():
 @admin_required
 def admin():
     with db() as con:
-        participants = con.execute("""
+        # Convert sqlite3.Row objects to mutable dictionaries before adding
+        # template-only fields such as answers and message history.
+        participants = [dict(row) for row in con.execute("""
             SELECT p.*, s.prize_name, s.spin_number
             FROM participants p LEFT JOIN spins s ON s.participant_id=p.id
             ORDER BY p.id DESC LIMIT 300
-        """).fetchall()
+        """).fetchall()]
         prizes = con.execute("SELECT * FROM prizes ORDER BY id").fetchall()
         total_spins = con.execute("SELECT COUNT(*) FROM spins").fetchone()[0]
         total_users = con.execute("SELECT COUNT(*) FROM participants").fetchone()[0]
