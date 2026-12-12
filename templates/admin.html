@@ -10,17 +10,37 @@
 
 <section class="panel">
   <div class="panel-head"><span class="step">A</span><div><h2>مدیریت شرکت‌کنندگان</h2><p>درخواست‌ها را بررسی و تأیید یا رد کن.</p></div></div>
-  <div class="table-wrap"><table><thead><tr><th>نام</th><th>شماره پوشانده‌شده</th><th>وضعیت</th><th>نتیجه</th><th>عملیات</th></tr></thead><tbody>
   {% for p in participants %}
-  <tr><td>{{ p.display_name }}</td><td>{{ p.phone_masked }}</td><td><span class="tag {{ p.status }}">{{ {'pending':'در انتظار','approved':'تأیید شده','rejected':'رد شده'}.get(p.status,p.status) }}</span></td><td>{{ p.prize_name or '—' }}</td><td class="actions">
-    {% if p.status == 'pending' %}<form method="post" action="{{ url_for('approve',pid=p.id) }}"><button class="mini approve">تأیید</button></form><form method="post" action="{{ url_for('reject',pid=p.id) }}"><button class="mini reject">رد</button></form>{% else %}—{% endif %}
-  </td></tr>
-  {% else %}<tr><td colspan="5" class="empty">هنوز کسی ثبت‌نام نکرده است.</td></tr>{% endfor %}
-  </tbody></table></div>
+  <div class="panel" style="margin:12px 0;padding:16px">
+    <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between">
+      <div><strong>{{ p.display_name }}</strong><div class="privacy-note">شماره: {{ p.phone_masked }} · وضعیت: <span class="tag {{ p.status }}">{{ {'pending':'در انتظار','approved':'تأیید شده','rejected':'رد شده'}.get(p.status,p.status) }}</span> · نتیجه: {{ p.prize_name or '—' }}</div></div>
+      {% if p.status == 'pending' %}<div class="actions">
+        <form method="post" action="{{ url_for('approve',pid=p.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="mini approve">تأیید</button></form>
+        <form method="post" action="{{ url_for('reject',pid=p.id) }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="mini reject">رد</button></form>
+      </div>{% endif %}
+    </div>
+    {% if p.answer_items %}<div style="margin-top:12px;border-top:1px solid #ffffff18;padding-top:10px"><strong>پاسخ‌های ثبت‌نام:</strong>
+      {% for question, answer in p.answer_items %}<p style="margin:8px 0;color:#dce4ed;font-size:13px"><span style="color:var(--gold)">{{ question }}:</span> {{ answer }}</p>{% endfor %}
+    </div>{% endif %}
+  </div>
+  {% else %}<p class="empty">هنوز کسی ثبت‌نام نکرده است.</p>{% endfor %}
 </section>
 
 <section class="panel">
-  <div class="panel-head"><span class="step">B</span><div><h2>ویرایش جایزه‌های گردونه</h2><p>هر خط: نام جایزه | وزن احتمال. عدد بزرگ‌تر یعنی شانس بیشتر. وزن‌ها درصد نیستند.</p></div></div>
+  <div class="panel-head"><span class="step">B</span><div><h2>ساخت کادرهای اطلاعات ثبت‌نام</h2><p>هر سؤال را در یک خط بنویس. حداکثر ۱۰ کادر؛ پاسخ همه کادرها برای ثبت‌نام اجباری است.</p></div></div>
+  <form method="post" action="{{ url_for('save_settings') }}" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>سؤال‌ها (هر خط یک کادر)<textarea name="registration_questions" rows="5" placeholder="مثلاً آیدی کالاف دیوتی
+نام داخل بازی
+لینک پروفایل">{% for question in registration_questions %}{{ question }}{% if not loop.last %}
+{% endif %}{% endfor %}</textarea></label>
+    <button class="btn primary">ذخیره کادرهای ثبت‌نام</button>
+  </form>
+  <p class="privacy-note">پس از ذخیره، کادرها در فرم ثبت‌نام همه کاربران جدید نمایش داده می‌شوند. پاسخ‌ها در پنل مدیر قابل مشاهده‌اند. کادرهای جدید روی ثبت‌نام‌های قبلی اعمال نمی‌شوند.</p>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><span class="step">C</span><div><h2>ویرایش جایزه‌های گردونه</h2><p>هر خط: نام جایزه | وزن احتمال. عدد بزرگ‌تر یعنی شانس بیشتر. وزن‌ها درصد نیستند.</p></div></div>
   <form method="post" action="{{ url_for('save_prizes') }}" class="form-grid">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <label>فهرست جایزه‌ها<textarea name="prizes_text" rows="7" dir="auto">{% for p in prizes %}{{ p.name }} | {{ p.weight }}
@@ -31,7 +51,7 @@
 </section>
 
 <section class="panel">
-  <div class="panel-head"><span class="step">C</span><div><h2>ویرایش متن‌های سایت</h2><p>هر کادر عمومی را از این قسمت تغییر بده.</p></div></div>
+  <div class="panel-head"><span class="step">D</span><div><h2>ویرایش متن‌های سایت</h2><p>هر کادر عمومی را از این قسمت تغییر بده.</p></div></div>
   <form method="post" action="{{ url_for('save_settings') }}" class="settings-grid">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     {% for key,label in [
