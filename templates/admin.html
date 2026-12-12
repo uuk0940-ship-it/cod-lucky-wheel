@@ -22,6 +22,25 @@
     {% if p.answer_items %}<div style="margin-top:12px;border-top:1px solid #ffffff18;padding-top:10px"><strong>پاسخ‌های ثبت‌نام:</strong>
       {% for question, answer in p.answer_items %}<p style="margin:8px 0;color:#dce4ed;font-size:13px"><span style="color:var(--gold)">{{ question }}:</span> {{ answer }}</p>{% endfor %}
     </div>{% endif %}
+    {% if p.waiting_answer_items %}<div style="margin-top:12px;border-top:1px solid #ffffff18;padding-top:10px"><strong>پاسخ‌های صفحه انتظار:</strong>
+      {% for question, answer in p.waiting_answer_items %}<p style="margin:8px 0;color:#dce4ed;font-size:13px"><span style="color:var(--gold)">{{ question }}:</span> {{ answer }}</p>{% endfor %}
+    </div>{% endif %}
+    <div style="margin-top:14px;border-top:1px solid #ffffff18;padding-top:12px">
+      <strong>گفت‌وگو با شرکت‌کننده</strong>
+      <div style="display:grid;gap:9px;margin:10px 0;max-height:260px;overflow:auto">
+        {% for msg in p.messages %}
+        <div style="padding:10px 12px;border-radius:11px;background:{% if msg.sender == 'admin' %}#183c36{% else %}#202b3c{% endif %};max-width:92%;justify-self:{% if msg.sender == 'admin' %}start{% else %}end{% endif %}">
+          <strong style="font-size:12px;color:var(--gold)">{% if msg.sender == 'admin' %}مدیر{% else %}شرکت‌کننده{% endif %}</strong>
+          <div style="white-space:pre-wrap;overflow-wrap:anywhere">{{ msg.body }}</div><small class="privacy-note">{{ msg.created_at }}</small>
+        </div>
+        {% else %}<p class="privacy-note">هنوز پیامی ارسال نشده است.</p>{% endfor %}
+      </div>
+      <form method="post" action="{{ url_for('send_admin_message',pid=p.id) }}" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <label>پاسخ مدیر<textarea name="body" rows="2" maxlength="2000" placeholder="پیام خودت را بنویس..." required></textarea></label>
+        <button class="btn primary">ارسال به {{ p.display_name }}</button>
+      </form>
+    </div>
   </div>
   {% else %}<p class="empty">هنوز کسی ثبت‌نام نکرده است.</p>{% endfor %}
 </section>
@@ -52,7 +71,30 @@
 </section>
 
 <section class="panel">
-  <div class="panel-head"><span class="step">C</span><div><h2>ویرایش جایزه‌های گردونه</h2><p>هر خط: نام جایزه | وزن احتمال. عدد بزرگ‌تر یعنی شانس بیشتر. وزن‌ها درصد نیستند.</p></div></div>
+  <div class="panel-head"><span class="step">C</span><div><h2>مدیریت کادرهای صفحه انتظار</h2><p>این کادرها بعد از ثبت‌نام و در صفحه انتظار نمایش داده می‌شوند؛ پاسخ‌ها برای مدیر قابل مشاهده است.</p></div></div>
+  <form method="post" action="{{ url_for('add_waiting_question') }}" class="form-grid" style="margin-bottom:18px">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>عنوان کادر جدید<input name="label" maxlength="100" placeholder="مثلاً توضیحات یا آیدی بازی" required></label>
+    <label>نوع کادر<select name="field_type"><option value="text">پاسخ کوتاه</option><option value="textarea">پاسخ تشریحی</option></select></label>
+    <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="required" checked style="width:auto"> اجباری باشد</label>
+    <button class="btn primary">＋ افزودن به صفحه انتظار</button>
+  </form>
+  {% for field in waiting_questions %}
+  <div class="panel" style="margin:10px 0;padding:14px">
+    <form method="post" action="{{ url_for('update_waiting_question',field_id=field.id) }}" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><strong>{{ field.label }}</strong>
+      <label>نوع پاسخ<select name="field_type"><option value="text" {% if field.type == 'text' %}selected{% endif %}>پاسخ کوتاه</option><option value="textarea" {% if field.type == 'textarea' %}selected{% endif %}>پاسخ تشریحی</option></select></label>
+      <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="required" {% if field.required %}checked{% endif %} style="width:auto"> اجباری</label>
+      <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="active" {% if field.active %}checked{% endif %} style="width:auto"> فعال</label>
+      <button class="btn primary">ذخیره تنظیمات</button>
+    </form>
+    <form method="post" action="{{ url_for('delete_waiting_question',field_id=field.id) }}" style="margin-top:8px" onsubmit="return confirm('این کادر حذف شود؟')"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="mini reject">حذف کادر</button></form>
+  </div>
+  {% else %}<p class="empty">هنوز کادری برای صفحه انتظار نساخته‌ای.</p>{% endfor %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><span class="step">D</span><div><h2>ویرایش جایزه‌های گردونه</h2><p>هر خط: نام جایزه | وزن احتمال. عدد بزرگ‌تر یعنی شانس بیشتر. وزن‌ها درصد نیستند.</p></div></div>
   <form method="post" action="{{ url_for('save_prizes') }}" class="form-grid">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <label>فهرست جایزه‌ها<textarea name="prizes_text" rows="7" dir="auto">{% for p in prizes %}{{ p.name }} | {{ p.weight }}
@@ -63,7 +105,7 @@
 </section>
 
 <section class="panel">
-  <div class="panel-head"><span class="step">D</span><div><h2>ویرایش متن‌های سایت</h2><p>هر کادر عمومی را از این قسمت تغییر بده.</p></div></div>
+  <div class="panel-head"><span class="step">E</span><div><h2>ویرایش متن‌های سایت</h2><p>هر کادر عمومی را از این قسمت تغییر بده.</p></div></div>
   <form method="post" action="{{ url_for('save_settings') }}" class="settings-grid">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     {% for key,label in [
