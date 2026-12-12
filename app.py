@@ -1,24 +1,16 @@
-import os, re, sqlite3, hashlib, secrets, logging, shutil
+import os, re, json, sqlite3, hashlib, secrets, shutil
 from functools import wraps
-from logging.handlers import RotatingFileHandler
 from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify, abort
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.environ.get("DATABASE_PATH", os.path.join(APP_DIR, "contest.db"))
-
-# Logs go to the hosting provider's console/terminal (and optionally a local rotating file).
-logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(),
-                    format="%(asctime)s | %(levelname)s | %(message)s")
-logger = logging.getLogger("cod_lucky_wheel")
+SEED_DB_PATH = os.path.join(APP_DIR, "contest.db")
+DB_PATH = os.environ.get("DATABASE_PATH", SEED_DB_PATH)
+if DB_PATH != SEED_DB_PATH and not os.path.exists(DB_PATH) and os.path.exists(SEED_DB_PATH):
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+    shutil.copy2(SEED_DB_PATH, DB_PATH)
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "CHANGE-THIS-SECRET-BEFORE-PUBLISHING")
-app.config.update(
-    SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "true").lower() == "true",
-    MAX_CONTENT_LENGTH=64 * 1024,
-)
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "ChangeMe-123!")
 PHONE_SALT = os.environ.get("PHONE_HASH_SALT", app.secret_key)
 
@@ -28,7 +20,7 @@ DEFAULT_SETTINGS = {
     "name_label": "نام نمایشی",
     "phone_label": "شماره تلفن",
     "name_placeholder": "مثلاً Player_01",
-    "phone_placeholder": "شماره تماس خود را وارد کن",
+    "phone_placeholder": "شماره تماس خود را وارد کنید",
     "register_button": "ثبت‌نام در مسابقه",
     "spin_button": "شروع چرخش گردونه",
     "waiting_text": "ثبت‌نامت انجام شد. منتظر تأیید مدیر باش.",
@@ -38,54 +30,60 @@ DEFAULT_SETTINGS = {
     "rules_text": "هر شماره فقط یک بار می‌تواند در مسابقه شرکت کند. ۱۰ چرخش اول حتماً پوچ هستند.",
     "footer_text": "مسابقه سرگرمی مستقل، بدون وابستگی به Activision یا روبیکا"
 }
+
 DEFAULT_PRIZES = [
-    {"name": "پوچ", "weight": 55}, {"name": "۵۰۰ CP", "weight": 20},
-    {"name": "اسکین ویژه", "weight": 12}, {"name": "بتل پس", "weight": 8},
+    {"name": "پوچ", "weight": 55},
+    {"name": "۵۰۰ CP", "weight": 20},
+    {"name": "اسکین ویژه", "weight": 12},
+    {"name": "بتل پس", "weight": 8},
     {"name": "اپراتور ویژه", "weight": 5},
 ]
 
-def log_event(event, **details):
-    safe = " | ".join(f"{key}={value}" for key, value in details.items())
-    logger.info("EVENT=%s%s", event, f" | {safe}" if safe else "")
-
 def db():
-    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
-    con = sqlite3.connect(DB_PATH, timeout=30)
+    con = sqlite3.connect(DB_PATH, timeout=15)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON")
-    con.execute("PRAGMA busy_timeout=30000")
     return con
 
 def init_db():
-    # On first hosted startup, seed the persistent volume with the supplied DB
-    # so the existing site text and prize configuration are retained.
-    if not os.path.exists(DB_PATH):
-        seed_db = os.path.join(APP_DIR, "contest.db")
-        os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
-        if os.path.abspath(seed_db) != os.path.abspath(DB_PATH) and os.path.isfile(seed_db):
-            shutil.copy2(seed_db, DB_PATH)
     with db() as con:
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("""CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY, value TEXT NOT NULL
+        )""")
         con.execute("""CREATE TABLE IF NOT EXISTS participants (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, display_name TEXT NOT NULL,
-            phone_hash TEXT NOT NULL UNIQUE, phone_masked TEXT NOT NULL,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            display_name TEXT NOT NULL,
+            phone_hash TEXT NOT NULL UNIQUE,
+            phone_masked TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'pending',
-            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))""")
+            created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+        )""")
+        # Safe migration for databases created by earlier versions.
+        participant_columns = {row[1] for row in con.execute("PRAGMA table_info(participants)")}
+        if "extra_answers" not in participant_columns:
+            con.execute("ALTER TABLE participants ADD COLUMN extra_answers TEXT NOT NULL DEFAULT '{}' ")
         con.execute("""CREATE TABLE IF NOT EXISTS spins (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, participant_id INTEGER NOT NULL UNIQUE,
-            prize_name TEXT NOT NULL, spin_number INTEGER NOT NULL,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            participant_id INTEGER NOT NULL UNIQUE,
+            prize_name TEXT NOT NULL,
+            spin_number INTEGER NOT NULL,
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-            FOREIGN KEY(participant_id) REFERENCES participants(id))""")
+            FOREIGN KEY(participant_id) REFERENCES participants(id)
+        )""")
         con.execute("""CREATE TABLE IF NOT EXISTS prizes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-            weight INTEGER NOT NULL CHECK(weight >= 0), active INTEGER NOT NULL DEFAULT 1)""")
-        if con.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0:
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            weight INTEGER NOT NULL CHECK(weight >= 0),
+            active INTEGER NOT NULL DEFAULT 1
+        )""")
+        count = con.execute("SELECT COUNT(*) FROM settings").fetchone()[0]
+        if count == 0:
             con.executemany("INSERT INTO settings(key,value) VALUES(?,?)", DEFAULT_SETTINGS.items())
-        if con.execute("SELECT COUNT(*) FROM prizes").fetchone()[0] == 0:
+        con.execute("INSERT OR IGNORE INTO settings(key,value) VALUES('registration_questions','[]')")
+        count = con.execute("SELECT COUNT(*) FROM prizes").fetchone()[0]
+        if count == 0:
             con.executemany("INSERT INTO prizes(name,weight) VALUES(?,?)",
                             [(p["name"], p["weight"]) for p in DEFAULT_PRIZES])
-    log_event("DATABASE_READY", database=DB_PATH)
 
 def get_settings():
     with db() as con:
@@ -93,12 +91,27 @@ def get_settings():
         values.update({r["key"]: r["value"] for r in con.execute("SELECT key,value FROM settings")})
         return values
 
+def get_registration_questions():
+    raw = get_settings().get("registration_questions", "[]")
+    try:
+        questions = json.loads(raw)
+        if not isinstance(questions, list):
+            return []
+        return [str(q).strip()[:100] for q in questions if str(q).strip()][:10]
+    except (TypeError, ValueError):
+        return []
+
+# Initialize schema on import as well as local startup (Gunicorn imports app:app).
+init_db()
+
 def phone_digest(phone):
     digits = re.sub(r"\D", "", phone)
     return hashlib.sha256((PHONE_SALT + ":" + digits).encode()).hexdigest(), digits
 
 def masked_phone(digits):
-    return digits[:3] + "****" + digits[-3:] if len(digits) >= 7 else "*" * len(digits)
+    if len(digits) < 7:
+        return "*" * len(digits)
+    return digits[:3] + "****" + digits[-3:]
 
 def admin_required(fn):
     @wraps(fn)
@@ -122,14 +135,17 @@ def index():
     participant = None
     if session.get("participant_id"):
         with db() as con:
-            participant = con.execute("SELECT * FROM participants WHERE id=?", (session["participant_id"],)).fetchone()
-        if not participant:
-            session.pop("participant_id", None)
+            participant = con.execute("SELECT * FROM participants WHERE id=?",
+                                      (session["participant_id"],)).fetchone()
+            if not participant:
+                session.pop("participant_id", None)
     result = None
     if participant:
         with db() as con:
-            result = con.execute("SELECT * FROM spins WHERE participant_id=?", (participant["id"],)).fetchone()
-    return render_template("index.html", participant=participant, result=result)
+            result = con.execute("SELECT * FROM spins WHERE participant_id=?",
+                                 (participant["id"],)).fetchone()
+    return render_template("index.html", participant=participant, result=result,
+                           registration_questions=get_registration_questions())
 
 @app.post("/register")
 def register():
@@ -139,23 +155,27 @@ def register():
     phone = request.form.get("phone", "").strip()
     digest, digits = phone_digest(phone)
     if len(digits) < 8 or len(digits) > 15:
-        log_event("REGISTRATION_REJECTED", reason="invalid_phone_length")
         flash("شماره تماس معتبر نیست. فقط عدد وارد کن.", "error")
         return redirect(url_for("index"))
     if not name:
-        log_event("REGISTRATION_REJECTED", reason="empty_name")
         flash("لطفاً نام نمایشی را وارد کن.", "error")
         return redirect(url_for("index"))
+    questions = get_registration_questions()
+    answers = {}
+    for i, question in enumerate(questions):
+        answer = request.form.get(f"extra_{i}", "").strip()[:300]
+        if not answer:
+            flash(f"لطفاً پاسخ کادر «{question}» را وارد کن.", "error")
+            return redirect(url_for("index"))
+        answers[question] = answer
     try:
         with db() as con:
-            con.execute("INSERT INTO participants(display_name,phone_hash,phone_masked) VALUES(?,?,?)",
-                        (name, digest, masked_phone(digits)))
+            con.execute("INSERT INTO participants(display_name,phone_hash,phone_masked,extra_answers) VALUES(?,?,?,?)",
+                        (name, digest, masked_phone(digits), json.dumps(answers, ensure_ascii=False)))
             pid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
         session["participant_id"] = pid
-        log_event("USER_REGISTERED", participant_id=pid, display_name=name, phone=masked_phone(digits), status="pending")
         flash(get_settings()["waiting_text"], "success")
     except sqlite3.IntegrityError:
-        log_event("REGISTRATION_DUPLICATE", phone=masked_phone(digits))
         flash("این شماره قبلاً ثبت‌نام کرده است. هر شماره فقط یک بار مجاز است.", "error")
     return redirect(url_for("index"))
 
@@ -173,7 +193,8 @@ def spin():
             if not participant or participant["status"] != "approved":
                 con.rollback()
                 return jsonify(ok=False, message="هنوز توسط مدیر تأیید نشده‌ای."), 403
-            if con.execute("SELECT 1 FROM spins WHERE participant_id=?", (pid,)).fetchone():
+            existing = con.execute("SELECT prize_name FROM spins WHERE participant_id=?", (pid,)).fetchone()
+            if existing:
                 con.rollback()
                 return jsonify(ok=False, message="این شماره قبلاً چرخیده است."), 409
             spin_number = con.execute("SELECT COUNT(*) FROM spins").fetchone()[0] + 1
@@ -192,26 +213,35 @@ def spin():
                     if pick < 0:
                         prize_name = p["name"]
                         break
-            con.execute("INSERT INTO spins(participant_id,prize_name,spin_number) VALUES(?,?,?)", (pid, prize_name, spin_number))
+            con.execute("INSERT INTO spins(participant_id,prize_name,spin_number) VALUES(?,?,?)",
+                        (pid, prize_name, spin_number))
             con.commit()
-        log_event("SPIN_COMPLETED", participant_id=pid, display_name=participant["display_name"],
-                  spin_number=spin_number, prize=prize_name)
-        return jsonify(ok=True, prize=prize_name, spin_number=spin_number, empty=(prize_name.strip().lower() == "پوچ"))
+        return jsonify(ok=True, prize=prize_name, spin_number=spin_number,
+                       empty=(prize_name.strip().lower() == "پوچ"))
     except sqlite3.IntegrityError:
-        log_event("SPIN_DUPLICATE_BLOCKED", participant_id=pid)
         return jsonify(ok=False, message="برای این شرکت‌کننده قبلاً نتیجه ثبت شده است."), 409
 
 @app.get("/admin")
 @admin_required
 def admin():
     with db() as con:
-        participants = con.execute("""SELECT p.*, s.prize_name, s.spin_number FROM participants p
-            LEFT JOIN spins s ON s.participant_id=p.id ORDER BY p.id DESC LIMIT 300""").fetchall()
+        participants = con.execute("""
+            SELECT p.*, s.prize_name, s.spin_number
+            FROM participants p LEFT JOIN spins s ON s.participant_id=p.id
+            ORDER BY p.id DESC LIMIT 300
+        """).fetchall()
         prizes = con.execute("SELECT * FROM prizes ORDER BY id").fetchall()
         total_spins = con.execute("SELECT COUNT(*) FROM spins").fetchone()[0]
         total_users = con.execute("SELECT COUNT(*) FROM participants").fetchone()[0]
+    for participant in participants:
+        try:
+            participant_answers = json.loads(participant["extra_answers"] or "{}")
+            participant["answer_items"] = list(participant_answers.items()) if isinstance(participant_answers, dict) else []
+        except (TypeError, ValueError):
+            participant["answer_items"] = []
     return render_template("admin.html", participants=participants, prizes=prizes,
-                           total_spins=total_spins, total_users=total_users)
+                           total_spins=total_spins, total_users=total_users,
+                           registration_questions=get_registration_questions())
 
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
@@ -219,42 +249,36 @@ def admin_login():
         if request.form.get("csrf") != session.get("_csrf"):
             abort(400)
         if secrets.compare_digest(request.form.get("password", ""), ADMIN_PASSWORD):
-            session.clear()
             session["is_admin"] = True
-            csrf_token()
-            log_event("ADMIN_LOGIN", ip=request.headers.get("X-Forwarded-For", request.remote_addr))
             return redirect(url_for("admin"))
-        log_event("ADMIN_LOGIN_FAILED", ip=request.headers.get("X-Forwarded-For", request.remote_addr))
         flash("رمز عبور نادرست است.", "error")
     return render_template("login.html")
 
 @app.post("/admin/logout")
 @admin_required
 def admin_logout():
-    log_event("ADMIN_LOGOUT")
-    session.clear()
+    session.pop("is_admin", None)
     return redirect(url_for("admin_login"))
 
 @app.post("/admin/approve/<int:pid>")
 @admin_required
 def approve(pid):
+    if request.form.get("csrf") != session.get("_csrf"):
+        abort(400)
     with db() as con:
-        cur = con.execute("UPDATE participants SET status='approved' WHERE id=? AND status='pending'", (pid,))
-        row = con.execute("SELECT display_name FROM participants WHERE id=?", (pid,)).fetchone()
-    if cur.rowcount:
-        log_event("USER_APPROVED", participant_id=pid, display_name=row["display_name"])
-        flash("شرکت‌کننده تأیید شد.", "success")
+        con.execute("UPDATE participants SET status='approved' WHERE id=?", (pid,))
+    flash("شرکت‌کننده تأیید شد.", "success")
     return redirect(url_for("admin"))
 
 @app.post("/admin/reject/<int:pid>")
 @admin_required
 def reject(pid):
+    if request.form.get("csrf") != session.get("_csrf"):
+        abort(400)
     with db() as con:
-        cur = con.execute("UPDATE participants SET status='rejected' WHERE id=? AND status='pending' AND id NOT IN (SELECT participant_id FROM spins)", (pid,))
-        row = con.execute("SELECT display_name FROM participants WHERE id=?", (pid,)).fetchone()
-    if cur.rowcount:
-        log_event("USER_REJECTED", participant_id=pid, display_name=row["display_name"])
-        flash("درخواست شرکت‌کننده رد شد.", "success")
+        # Do not delete a participant who already has a recorded spin.
+        con.execute("UPDATE participants SET status='rejected' WHERE id=? AND id NOT IN (SELECT participant_id FROM spins)", (pid,))
+    flash("درخواست شرکت‌کننده رد شد.", "success")
     return redirect(url_for("admin"))
 
 @app.post("/admin/settings")
@@ -262,11 +286,21 @@ def reject(pid):
 def save_settings():
     if request.form.get("csrf") != session.get("_csrf"):
         abort(400)
+    allowed = set(DEFAULT_SETTINGS.keys())
+    questions = None
+    if "registration_questions" in request.form:
+        questions = [line.strip()[:100] for line in request.form.get("registration_questions", "").splitlines() if line.strip()]
+        if len(questions) > 10:
+            flash("حداکثر ۱۰ سؤال می‌توانی تعریف کنی.", "error")
+            return redirect(url_for("admin"))
     with db() as con:
-        for key in DEFAULT_SETTINGS:
+        if questions is not None:
+            con.execute("INSERT INTO settings(key,value) VALUES('registration_questions',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (json.dumps(questions, ensure_ascii=False),))
+        for key in allowed:
             value = request.form.get(key, DEFAULT_SETTINGS[key]).strip()[:500]
-            con.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
-    log_event("SETTINGS_UPDATED", fields=len(DEFAULT_SETTINGS))
+            con.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (key, value))
     flash("متن‌ها و تنظیمات ذخیره شدند.", "success")
     return redirect(url_for("admin"))
 
@@ -275,8 +309,9 @@ def save_settings():
 def save_prizes():
     if request.form.get("csrf") != session.get("_csrf"):
         abort(400)
+    lines = request.form.get("prizes_text", "").splitlines()
     parsed = []
-    for line in request.form.get("prizes_text", "").splitlines():
+    for line in lines:
         line = line.strip()
         if not line:
             continue
@@ -293,13 +328,12 @@ def save_prizes():
             flash("نام یا احتمال جایزه نامعتبر است. احتمال باید عددی بین ۰ تا ۱۰۰۰۰۰ باشد.", "error")
             return redirect(url_for("admin"))
         parsed.append((name, weight))
-    if not parsed or not any(weight > 0 for _, weight in parsed):
+    if not parsed or not any(w > 0 for _, w in parsed):
         flash("حداقل یک جایزه با احتمال بیشتر از صفر لازم است.", "error")
         return redirect(url_for("admin"))
     with db() as con:
         con.execute("DELETE FROM prizes")
         con.executemany("INSERT INTO prizes(name,weight,active) VALUES(?,?,1)", parsed)
-    log_event("PRIZES_UPDATED", prize_count=len(parsed))
     flash("فهرست جایزه‌ها ذخیره شد. احتمال‌ها نسبت به مجموع وزن‌ها محاسبه می‌شوند.", "success")
     return redirect(url_for("admin"))
 
@@ -307,8 +341,5 @@ def save_prizes():
 def health():
     return {"status": "ok"}
 
-# Render/Gunicorn imports this module, so initialize the database at import time too.
-init_db()
-
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "5000")), debug=False)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False)
