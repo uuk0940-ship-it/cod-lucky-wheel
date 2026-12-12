@@ -27,16 +27,28 @@
 </section>
 
 <section class="panel">
-  <div class="panel-head"><span class="step">B</span><div><h2>ساخت کادرهای اطلاعات ثبت‌نام</h2><p>هر سؤال را در یک خط بنویس. حداکثر ۱۰ کادر؛ پاسخ همه کادرها برای ثبت‌نام اجباری است.</p></div></div>
-  <form method="post" action="{{ url_for('save_settings') }}" class="form-grid">
+  <div class="panel-head"><span class="step">B</span><div><h2>مدیریت کادرهای ثبت‌نام</h2><p>تا ۱۰ کادر بساز؛ نوع پاسخ و اجباری یا اختیاری بودن هر کادر را جداگانه تعیین کن.</p></div></div>
+  <form method="post" action="{{ url_for('add_registration_question') }}" class="form-grid" style="margin-bottom:18px">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-    <label>سؤال‌ها (هر خط یک کادر)<textarea name="registration_questions" rows="5" placeholder="مثلاً آیدی کالاف دیوتی
-نام داخل بازی
-لینک پروفایل">{% for question in registration_questions %}{{ question }}{% if not loop.last %}
-{% endif %}{% endfor %}</textarea></label>
-    <button class="btn primary">ذخیره کادرهای ثبت‌نام</button>
+    <label>عنوان کادر جدید<input name="label" maxlength="100" placeholder="مثلاً آیدی کالاف دیوتی" required></label>
+    <label>نوع کادر<select name="field_type"><option value="text">پاسخ کوتاه</option><option value="textarea">پاسخ تشریحی</option></select></label>
+    <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="required" checked style="width:auto"> پاسخ اجباری باشد</label>
+    <button class="btn primary">＋ افزودن کادر</button>
   </form>
-  <p class="privacy-note">پس از ذخیره، کادرها در فرم ثبت‌نام همه کاربران جدید نمایش داده می‌شوند. پاسخ‌ها در پنل مدیر قابل مشاهده‌اند. کادرهای جدید روی ثبت‌نام‌های قبلی اعمال نمی‌شوند.</p>
+  {% for field in registration_questions %}
+  <div class="panel" style="margin:10px 0;padding:14px">
+    <form method="post" action="{{ url_for('update_registration_question',field_id=field.id) }}" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <strong>{{ field.label }}</strong>
+      <label>نوع پاسخ<select name="field_type"><option value="text" {% if field.type == 'text' %}selected{% endif %}>پاسخ کوتاه</option><option value="textarea" {% if field.type == 'textarea' %}selected{% endif %}>پاسخ تشریحی</option></select></label>
+      <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="required" {% if field.required %}checked{% endif %} style="width:auto"> اجباری</label>
+      <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="active" {% if field.active %}checked{% endif %} style="width:auto"> فعال</label>
+      <button class="btn primary">ذخیره تنظیمات</button>
+    </form>
+    <form method="post" action="{{ url_for('delete_registration_question',field_id=field.id) }}" style="margin-top:8px" onsubmit="return confirm('این کادر حذف شود؟')"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="mini reject">حذف کادر</button></form>
+  </div>
+  {% else %}<p class="empty">هنوز کادری نساخته‌ای.</p>{% endfor %}
+  <p class="privacy-note">کادرهای فعال در فرم ثبت‌نام نمایش داده می‌شوند. پاسخ‌ها کنار مشخصات هر شرکت‌کننده در همین پنل دیده می‌شوند. تغییر کادرها روی ثبت‌نام‌های قبلی اعمال نمی‌شود.</p>
 </section>
 
 <section class="panel">
