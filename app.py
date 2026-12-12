@@ -92,14 +92,36 @@ def get_settings():
         return values
 
 def get_registration_questions():
+    """Return normalized registration fields; also migrates old string-only questions in memory."""
     raw = get_settings().get("registration_questions", "[]")
     try:
-        questions = json.loads(raw)
-        if not isinstance(questions, list):
+        fields = json.loads(raw)
+        if not isinstance(fields, list):
             return []
-        return [str(q).strip()[:100] for q in questions if str(q).strip()][:10]
+        normalized = []
+        for i, item in enumerate(fields[:10]):
+            if isinstance(item, str):  # compatibility with the earlier update
+                label = item.strip()[:100]
+                if label:
+                    normalized.append({"id": str(i + 1), "label": label, "type": "text", "required": True, "active": True})
+            elif isinstance(item, dict):
+                label = str(item.get("label", "")).strip()[:100]
+                if label:
+                    normalized.append({
+                        "id": str(item.get("id", i + 1)),
+                        "label": label,
+                        "type": "textarea" if item.get("type") == "textarea" else "text",
+                        "required": bool(item.get("required", True)),
+                        "active": bool(item.get("active", True)),
+                    })
+        return normalized
     except (TypeError, ValueError):
         return []
+
+def save_registration_questions(fields):
+    with db() as con:
+        con.execute("INSERT INTO settings(key,value) VALUES('registration_questions',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (json.dumps(fields, ensure_ascii=False),))
 
 # Initialize schema on import as well as local startup (Gunicorn imports app:app).
 init_db()
@@ -160,14 +182,15 @@ def register():
     if not name:
         flash("لطفاً نام نمایشی را وارد کن.", "error")
         return redirect(url_for("index"))
-    questions = get_registration_questions()
+    questions = [q for q in get_registration_questions() if q["active"]]
     answers = {}
-    for i, question in enumerate(questions):
-        answer = request.form.get(f"extra_{i}", "").strip()[:300]
-        if not answer:
-            flash(f"لطفاً پاسخ کادر «{question}» را وارد کن.", "error")
+    for question in questions:
+        answer = request.form.get(f"extra_{question['id']}", "").strip()[:1000]
+        if question["required"] and not answer:
+            flash(f"لطفاً پاسخ کادر «{question['label']}» را وارد کن.", "error")
             return redirect(url_for("index"))
-        answers[question] = answer
+        if answer:
+            answers[question["label"]] = answer
     try:
         with db() as con:
             con.execute("INSERT INTO participants(display_name,phone_hash,phone_masked,extra_answers) VALUES(?,?,?,?)",
@@ -281,22 +304,59 @@ def reject(pid):
     flash("درخواست شرکت‌کننده رد شد.", "success")
     return redirect(url_for("admin"))
 
+@app.post("/admin/questions/add")
+@admin_required
+def add_registration_question():
+    if request.form.get("csrf") != session.get("_csrf"):
+        abort(400)
+    label = request.form.get("label", "").strip()[:100]
+    field_type = "textarea" if request.form.get("field_type") == "textarea" else "text"
+    required = request.form.get("required") == "on"
+    if not label:
+        flash("عنوان کادر را وارد کن.", "error")
+        return redirect(url_for("admin"))
+    fields = get_registration_questions()
+    if len(fields) >= 10:
+        flash("حداکثر ۱۰ کادر می‌توانی بسازی.", "error")
+        return redirect(url_for("admin"))
+    fields.append({"id": secrets.token_hex(5), "label": label, "type": field_type, "required": required, "active": True})
+    save_registration_questions(fields)
+    flash("کادر جدید اضافه شد.", "success")
+    return redirect(url_for("admin"))
+
+@app.post("/admin/questions/update/<field_id>")
+@admin_required
+def update_registration_question(field_id):
+    if request.form.get("csrf") != session.get("_csrf"):
+        abort(400)
+    fields = get_registration_questions()
+    for field in fields:
+        if field["id"] == field_id:
+            field["required"] = request.form.get("required") == "on"
+            field["active"] = request.form.get("active") == "on"
+            field["type"] = "textarea" if request.form.get("field_type") == "textarea" else "text"
+            break
+    save_registration_questions(fields)
+    flash("تنظیمات کادر ذخیره شد.", "success")
+    return redirect(url_for("admin"))
+
+@app.post("/admin/questions/delete/<field_id>")
+@admin_required
+def delete_registration_question(field_id):
+    if request.form.get("csrf") != session.get("_csrf"):
+        abort(400)
+    fields = [field for field in get_registration_questions() if field["id"] != field_id]
+    save_registration_questions(fields)
+    flash("کادر حذف شد. پاسخ‌های ثبت‌نام‌های قبلی در سوابق باقی می‌مانند.", "success")
+    return redirect(url_for("admin"))
+
 @app.post("/admin/settings")
 @admin_required
 def save_settings():
     if request.form.get("csrf") != session.get("_csrf"):
         abort(400)
     allowed = set(DEFAULT_SETTINGS.keys())
-    questions = None
-    if "registration_questions" in request.form:
-        questions = [line.strip()[:100] for line in request.form.get("registration_questions", "").splitlines() if line.strip()]
-        if len(questions) > 10:
-            flash("حداکثر ۱۰ سؤال می‌توانی تعریف کنی.", "error")
-            return redirect(url_for("admin"))
     with db() as con:
-        if questions is not None:
-            con.execute("INSERT INTO settings(key,value) VALUES('registration_questions',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                        (json.dumps(questions, ensure_ascii=False),))
         for key in allowed:
             value = request.form.get(key, DEFAULT_SETTINGS[key]).strip()[:500]
             con.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
