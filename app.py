@@ -421,20 +421,62 @@ def save_waiting_answers():
     return redirect(url_for("index"))
 
 @app.post("/messages/send")
+
+@app.post("/messages/send")
 def send_user_message():
     if request.form.get("csrf") != session.get("_csrf"):
         abort(400)
+
     pid = session.get("participant_id")
     body = request.form.get("body", "").strip()[:2000]
+
     if not pid:
-        abort(403)
+        flash("برای ارسال پیام ابتدا ثبت‌نام کن.", "error")
+        return redirect(url_for("index"))
+
     if not body:
         flash("متن پیام را بنویس.", "error")
-    else:
+        return redirect(url_for("index"))
+
+    try:
         with db() as con:
-            con.execute("INSERT INTO messages(participant_id,sender,body) VALUES(?, 'user', ?)", (pid, body))
-        flash("پیامت برای مدیر ارسال شد.", "success")
+            participant = con.execute(
+                "SELECT id FROM participants WHERE id = ?",
+                (pid,)
+            ).fetchone()
+
+            if participant is None:
+                session.pop("participant_id", None)
+                flash(
+                    "ثبت‌نام قبلی در پایگاه داده موجود نیست. لطفاً دوباره ثبت‌نام کن.",
+                    "error"
+                )
+                return redirect(url_for("index"))
+
+            con.execute(
+                """
+                INSERT INTO messages (participant_id, sender, body)
+                VALUES (?, 'user', ?)
+                """,
+                (participant["id"], body)
+            )
+
+    except sqlite3.IntegrityError:
+        session.pop("participant_id", None)
+        flash(
+            "اطلاعات ثبت‌نام با پایگاه داده هماهنگ نیست. لطفاً دوباره ثبت‌نام کن.",
+            "error"
+        )
+        return redirect(url_for("index"))
+
+    except sqlite3.Error:
+        app.logger.exception("Database error while sending user message")
+        flash("خطایی در ذخیره پیام رخ داد. دوباره تلاش کن.", "error")
+        return redirect(url_for("index"))
+
+    flash("پیامت برای مدیر ارسال شد.", "success")
     return redirect(url_for("index"))
+
 
 @app.post("/admin/messages/<int:pid>")
 @admin_required
