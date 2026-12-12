@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <div class="eyebrow"><span class="pulse"></span> OFFICIAL CONTEST EXPERIENCE</div>
+  <h1>{{ settings.site_title }}</h1>
+  <p class="subtitle">{{ settings.subtitle }}</p>
+</section>
+
+{% if not participant %}
+<section class="panel entry-panel">
+  <div class="panel-head"><span class="step">01</span><div><h2>ورود به مسابقه</h2><p>اطلاعات شرکت در مسابقه را وارد کن.</p></div></div>
+  <form method="post" action="{{ url_for('register') }}" class="form-grid">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>{{ settings.name_label }}<input name="display_name" maxlength="40" placeholder="{{ settings.name_placeholder }}" required></label>
+    <label>{{ settings.phone_label }}<input name="phone" inputmode="tel" maxlength="20" placeholder="{{ settings.phone_placeholder }}" required></label>
+    <button class="btn primary" type="submit">{{ settings.register_button }} <span>↗</span></button>
+  </form>
+  <p class="privacy-note">شماره تماس فقط برای جلوگیری از ثبت‌نام و چرخش تکراری استفاده می‌شود؛ کد ورود روبیکا یا رمز حساب خود را وارد نکن.</p>
+</section>
+{% else %}
+<section class="panel status-panel">
+  <div class="panel-head"><span class="step">02</span><div><h2>سلام {{ participant.display_name }}</h2><p>وضعیت شرکت در مسابقه</p></div></div>
+  {% if participant.status == 'pending' %}
+    <div class="status waiting">در انتظار تأیید مدیر</div><p>{{ settings.waiting_text }}</p>
+  {% elif participant.status == 'rejected' %}
+    <div class="status rejected">درخواست تأیید نشد</div>
+  {% elif result %}
+    <div class="result-card"><span class="result-label">نتیجه ثبت‌شده · چرخش شماره {{ result.spin_number }}</span><strong>{{ result.prize_name }}</strong><p>{% if result.prize_name == 'پوچ' %}{{ settings.empty_text }}{% else %}{{ settings.win_text }} {{ result.prize_name }}{% endif %}</p></div>
+  {% else %}
+    <div class="status approved">تأیید شدی!</div><p>{{ settings.approved_text }}</p>
+    <div class="wheel-wrap">
+      <div class="pointer"></div>
+      <div class="wheel" id="wheel"><div class="wheel-center">COD</div><span class="wheel-label l1">CP</span><span class="wheel-label l2">SKIN</span><span class="wheel-label l3">BATTLE<br>PASS</span><span class="wheel-label l4">EMPTY</span><span class="wheel-label l5">OPERATOR</span><span class="wheel-label l6">LUCKY</span></div>
+    </div>
+    <button class="btn primary spin-btn" id="spinBtn">{{ settings.spin_button }} <span>✦</span></button>
+    <div id="spinResult" class="spin-result" aria-live="polite"></div>
+    <form id="spinForm" method="post" action="{{ url_for('spin') }}" hidden><input type="hidden" name="csrf" value="{{ csrf_token() }}"></form>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="rules panel">
+  <h3><span>✦</span> قوانین مسابقه</h3><p>{{ settings.rules_text }}</p>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='app.js') }}"></script>{% endblock %}
