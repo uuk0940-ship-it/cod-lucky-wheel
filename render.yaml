@@ -1,18 +1,15 @@
+
 services:
   - type: web
     name: cod-lucky-wheel
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 120
     healthCheckPath: /health
-    disk:
-      name: contest-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: DATABASE_PATH
-        value: /var/data/contest.db
+        value: /tmp/contest.db
       - key: COOKIE_SECURE
         value: "true"
       - key: FLASK_SECRET_KEY
